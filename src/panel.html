@@ -1,4 +1,66 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Testsight Â· Test run</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
-<body><main><header><h1>Testsight</h1><p id="state" role="status">Connectingâ€¦</p></header><section class="counts" aria-label="Test results"><article><strong id="passed">0</strong>âœ“ Passed</article><article><strong id="failed">0</strong>âœ• Failed</article><article><strong id="skipped">0</strong>â€“ Skipped</article></section><p id="note"></p><h2>Failure groups</h2><div id="groups"></div><nav id="pages"></nav><section id="detail" aria-live="polite"></section></main></body></html>
-
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Testsight | Test results</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell brand">
+      <span>Testsight</span>
+      <div class="theme"><label for="theme">Theme</label>
+        <select id="theme">
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+      </div>
+    </div>
+  </header>
+  <main class="shell">
+    <header class="page-heading">
+      <div>
+        <h1>Test results</h1>
+        <p id="run-time" class="muted" hidden></p>
+      </div>
+      <p id="state" class="run-status" role="status">Connecting&hellip;</p>
+    </header>
+    <p id="note" class="notice" role="status" hidden></p>
+    <section id="waiting" class="empty card" aria-labelledby="waiting-title" hidden>
+      <h2 id="waiting-title">No test runs yet</h2>
+      <p>Run your usual Vitest command in this project to see results here.</p>
+      <code>npm test</code>
+    </section>
+    <div id="results" hidden>
+      <div id="filters" class="filters" role="group" aria-label="Filter by test status">
+        <button type="button" data-status="" aria-pressed="true">All <strong id="total">0</strong></button>
+        <button type="button" data-status="failed" aria-pressed="false"><span class="dot failed"></span>Failed <strong id="failed">0</strong></button>
+        <button type="button" data-status="passed" aria-pressed="false"><span class="dot passed"></span>Passed <strong id="passed">0</strong></button>
+        <button type="button" data-status="skipped" aria-pressed="false"><span class="dot skipped"></span>Skipped <strong id="skipped">0</strong></button>
+      </div>
+      <div class="workspace">
+        <div class="column">
+          <section id="group-section" class="card" aria-labelledby="group-title" hidden>
+            <div class="section-heading"><h2 id="group-title">Failure groups</h2><button id="clear-group" class="quiet" type="button" hidden>Clear group</button></div>
+            <div id="groups" class="group-list"></div>
+            <nav id="group-pages" class="pagination" aria-label="Failure group pages" hidden></nav>
+          </section>
+          <section class="card" aria-labelledby="tests-title">
+            <div class="section-heading"><h2 id="tests-title">Tests</h2><span id="test-range" class="muted"></span></div>
+            <div class="table-header" aria-hidden="true"><span>Test</span><span>Status</span><span>Time</span></div>
+            <div id="tests" class="test-list"></div>
+            <nav id="test-pages" class="pagination" aria-label="Test pages" hidden></nav>
+          </section>
+        </div>
+        <aside class="card inspector" aria-labelledby="details-title">
+          <div class="section-heading"><h2 id="details-title">Test details</h2></div>
+          <div id="detail" class="detail" aria-live="polite"></div>
+        </aside>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

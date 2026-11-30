@@ -24,7 +24,8 @@ export default class Reporter {
   private root = process.cwd()
   private db: DatabaseSync | null = null
   private insert!: StatementSync
-  private pending: SQLInputValue[][] = []
+  private insertComparison!: StatementSync
+  private pending: { values: SQLInputValue[]; comparison?: [string,string] }[] = []
   private run = ''
   private timer?: NodeJS.Timeout
   private warned = false
@@ -57,6 +58,7 @@ export default class Reporter {
       this.run = randomUUID()
       this.db!.prepare("INSERT INTO runs VALUES (?,?,'running',NULL)").run(this.run, Date.now())
       this.insert = this.db!.prepare('INSERT OR REPLACE INTO cases VALUES (?,?,?,?,?,?,?,?,?)')
+      this.insertComparison = this.db!.prepare('INSERT INTO comparisons VALUES (?,?,?,?)')
     })
   }
   onTestCaseResult(test: TestCase) {
@@ -73,7 +75,11 @@ export default class Reporter {
       }).filter(Boolean).slice(0, 8)
       const message = err ? clean(String(err.message ?? '').split(/\r?\n/)[0], 600) : ''
       const signature = [clean(err?.name,100),message.replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi,'<id>'),frames[0] || file]
-      this.pending.push([this.run, digest(test.id), clean(test.fullName,350), file,status, test.diagnostic()?.duration ?? 0,message,frames.join('\n'),status === 'failed' ? digest(JSON.stringify(signature)) : null])
+      this.pending.push({
+        values: [this.run, digest(test.id), clean(test.fullName,350), file,status, test.diagnostic()?.duration ?? 0,message,frames.join('\n'),status === 'failed' ? digest(JSON.stringify(signature)) : null],
+        comparison: status === 'failed' && typeof err?.expected === 'string' && typeof err.actual === 'string'
+          ? [clean(err.expected, 1200), clean(err.actual, 1200)] : undefined,
+      })
       if (this.pending.length >= 128) this.flush()
       else if (!this.timer) this.timer = setTimeout(() => this.guard(() => this.flush()), 25)
     })
@@ -86,7 +92,10 @@ export default class Reporter {
     checkJournalBudget(this.root, db)
     db.exec('BEGIN IMMEDIATE')
     try {
-      for (const row of this.pending) this.insert.run(...row)
+      for (const {values, comparison} of this.pending) {
+        this.insert.run(...values)
+        if (comparison) this.insertComparison.run(values[0], values[1], ...comparison)
+      }
       this.db!.exec('COMMIT')
       this.pending = []
     } catch (error) {
