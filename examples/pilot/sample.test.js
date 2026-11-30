@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 
 function connectFixture() {
-  throw new Error('Fixture database unavailable')
+  expect(503, 'Fixture database unavailable').toBe(200)
 }
 
 test.each(Array.from({ length: 30 }, (_, i) => i + 1))('checkout %i', () => connectFixture())
