@@ -8,7 +8,7 @@ import { once } from 'node:events'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { chromium } from 'playwright-core'
-import { database, summary, groups, failures, detail } from '../src/store.js'
+import { database, summary, groups, failures, detail } from '../dist/store.js'
 
 const root = fileURLToPath(new URL('../',import.meta.url))
 const cli = path.join(root,'src/cli.js')
@@ -19,6 +19,7 @@ function project(t) {
   const installed = path.join(dir,'node_modules/testsight')
   fs.mkdirSync(installed)
   fs.copyFileSync(path.join(root,'package.json'),path.join(installed,'package.json'))
+  fs.cpSync(path.join(root,'dist'),path.join(installed,'dist'),{recursive:true})
   fs.cpSync(path.join(root,'src'),path.join(installed,'src'),{recursive:true})
   t.after(()=>{
     assert.equal(path.dirname(dir),path.resolve(root))
@@ -91,6 +92,55 @@ test('Codex conflicts stop setup before writes and Claude-only setup leaves Code
   assert.equal(command(dir,cli,'init','--agent','claude','--yes').status,0)
   assert.equal(fs.readFileSync(cfg,'utf8'),old)
 })
+test('invalid setup metadata stops removal before configuration changes', t=>{
+  const dir=project(t)
+  configure(dir)
+  const file=path.join(dir,'vitest.config.mjs')
+  const original=fs.readFileSync(file,'utf8')
+  const manifest=path.join(dir,'.testsight/setup.json')
+  for (const invalid of ['{', JSON.stringify([{file:'vitest.config.mjs',kind:'ignore',added:'invalid',created:true}])]) {
+    fs.writeFileSync(manifest,invalid)
+    assert.equal(command(dir,cli,'remove','--yes').status,1)
+    assert.equal(fs.readFileSync(file,'utf8'),original)
+  }
+})
+test('readers handle empty history; concurrent run IDs and read-only access remain isolated',t=>{
+  const dir=project(t)
+  assert.equal(database(dir),null)
+  assert.equal(fs.existsSync(path.join(dir,'.testsight')),false)
+  const writer=database(dir,true)
+  const reader=database(dir)
+  try {
+    const put=writer.prepare('INSERT INTO runs VALUES (?,?,?,NULL)')
+    put.run('first',Date.now(),'running')
+    put.run('second',Date.now()+1,'running')
+    assert.equal(summary(reader).run,'second')
+    assert.equal(summary(reader,'first').status,'running')
+    assert.equal(summary(reader,'unknown').run,null)
+    assert.throws(()=>reader.prepare('UPDATE runs SET status=? WHERE id=?').run('done','first'),/readonly/i)
+  } finally {reader.close(); writer.close()}
+})
+test('retention removes expired runs and SQLite rejects non-regular storage',t=>{
+  const dir=project(t)
+  const db=database(dir,true)
+  db.prepare('INSERT INTO runs VALUES (?,?,?,NULL)').run('expired',0,'passed')
+  db.close()
+  const reopened=database(dir,true)
+  try {assert.equal(summary(reopened,'expired').run,null)} finally {reopened.close()}
+  const file=path.join(dir,'.testsight/results.sqlite')
+  fs.linkSync(file,path.join(dir,'second-name.sqlite'))
+  assert.throws(()=>database(dir,true),/Unsafe file/)
+})
+test('damaged history does not change a successful Vitest result',t=>{
+  const dir=project(t)
+  configure(dir)
+  fs.writeFileSync(path.join(dir,'.testsight/results.sqlite'),'unreadable fixture')
+  fs.writeFileSync(path.join(dir,'case.test.js'),"import {it} from 'vitest'; it('ok',()=>{})")
+  const result=command(dir,vitest,'run')
+  assert.equal(result.status,0)
+  assert.match(result.stderr,/Recording unavailable/)
+  assert.equal(fs.readFileSync(path.join(dir,'.testsight/results.sqlite'),'utf8'),'unreadable fixture')
+})
 test('unavailable storage preserves passing and failing exit codes without the panel', t=>{
   const dir=project(t)
   configure(dir)
@@ -140,12 +190,20 @@ test('browser and stdio MCP follow a real Vitest run, with shared errors and pro
     const link=line.toString().trim()
     const origin=new URL(link).origin
     assert.equal((await fetch(origin+'/summary')).status,401)
+    assert.equal((await fetch(origin+'/login',{method:'POST',body:'unused'})).status,413)
     assert.equal((await fetch(origin+'/summary',{headers:{Origin:'https://example.org'}})).status,403)
     const edge='C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
     const browser=await chromium.launch(fs.existsSync(edge) ? {executablePath:edge} : {})
     try {
       const page=await browser.newPage()
       await page.goto(link)
+      await page.getByText('Waiting for a test run').waitFor()
+      assert.equal(new URL(page.url()).hash,'')
+      assert.equal((await page.context().cookies()).length,0)
+      assert.equal((await fetch(origin+'/login',{method:'POST',headers:{origin,'x-testsight-code':new URL(link).hash.slice(1)}})).status,403)
+      const invalidPage=await page.evaluate(async()=> (await fetch('/summary?offset=-1',{headers:{'x-testsight-session':sessionStorage.getItem('testsight')}})).status)
+      assert.equal(invalidPage,400)
+      await page.reload()
       await page.getByText('Waiting for a test run').waitFor()
       const runner=spawn(process.execPath,[vitest,'run'],{cwd:dir,stdio:'ignore',env:{...process.env,TESTSIGHT_ENABLE:'1'}})
       const done=once(runner,'exit')
