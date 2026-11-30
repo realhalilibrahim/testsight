@@ -1,0 +1,4 @@
+[mcp_servers.testsight]
+command = "node"
+args = ["./node_modules/testsight/src/cli.js", "mcp"]
+cwd = "."

@@ -1,0 +1,184 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { chromium } from 'playwright-core'
+import { database, summary, groups, failures, detail } from '../src/store.js'
+
+const root = fileURLToPath(new URL('../',import.meta.url))
+const cli = path.join(root,'src/cli.js')
+const vitest = path.join(root,'node_modules/vitest/vitest.mjs')
+function project(t) {
+  const dir = fs.mkdtempSync(path.join(root,'.pilot-'))
+  fs.mkdirSync(path.join(dir,'node_modules'))
+  const installed = path.join(dir,'node_modules/testsight')
+  fs.mkdirSync(installed)
+  fs.copyFileSync(path.join(root,'package.json'),path.join(installed,'package.json'))
+  fs.cpSync(path.join(root,'src'),path.join(installed,'src'),{recursive:true})
+  t.after(()=>{
+    assert.equal(path.dirname(dir),path.resolve(root))
+    assert.ok(path.basename(dir).startsWith('.pilot-'))
+    fs.rmSync(dir,{recursive:true,force:true})
+  })
+  fs.writeFileSync(path.join(dir,'package.json'),'{"type":"module","scripts":{"test":"vitest run"}}')
+  return dir
+}
+function command(dir,...args) {
+  const result = spawnSync(process.execPath,args,{cwd:dir,encoding:'utf8',env:{...process.env,TESTSIGHT_ENABLE:'1'},timeout:30000})
+  assert.ifError(result.error)
+  return result
+}
+function configure(dir,cmd='init') {
+  const result = command(dir,cli,cmd,'--yes')
+  assert.equal(result.status,0,result.stderr)
+}
+test('init previews, is idempotent, restores originals and preserves later edits', t => {
+  const dir = project(t)
+  const mcp = '{\n  "mcpServers": {"other":{"command":"other"}}\n}\n'
+  const cfg = "import { defineConfig } from 'vitest/config'\nexport default defineConfig({ test: {} })\n"
+  fs.writeFileSync(path.join(dir,'.mcp.json'),mcp)
+  fs.writeFileSync(path.join(dir,'vitest.config.js'),cfg)
+  fs.writeFileSync(path.join(dir,'.gitignore'),'coverage')
+  assert.equal(command(dir,cli,'init').status,1)
+  assert.equal(fs.existsSync(path.join(dir,'.testsight')),false)
+  configure(dir); configure(dir); configure(dir,'remove')
+  assert.equal(fs.readFileSync(path.join(dir,'.mcp.json'),'utf8'),mcp)
+  assert.equal(fs.readFileSync(path.join(dir,'vitest.config.js'),'utf8'),cfg)
+  assert.equal(fs.readFileSync(path.join(dir,'.gitignore'),'utf8'),'coverage')
+  configure(dir)
+  const file = path.join(dir,'vitest.config.js')
+  fs.writeFileSync(file,fs.readFileSync(file,'utf8').replace(']', '], retry: 2'))
+  fs.appendFileSync(path.join(dir,'.gitignore'),'dist/\n')
+  configure(dir,'remove')
+  assert.match(fs.readFileSync(file,'utf8'),/retry: 2/)
+  assert.doesNotMatch(fs.readFileSync(file,'utf8'),/testsight/)
+  assert.equal(fs.readFileSync(path.join(dir,'.gitignore'),'utf8'),'coverage\ndist/\n')
+})
+test('Codex-only install preserves existing settings and handles repeated setup and removal', t=>{
+  const dir = project(t)
+  const cfg = path.join(dir,'.codex/config.toml')
+  fs.mkdirSync(path.dirname(cfg))
+  const old = '# personal settings\r\n[mcp_servers.other]\r\ncommand = "other"'
+  fs.writeFileSync(cfg,old)
+  for (let i=0;i<2;i++) assert.equal(command(dir,cli,'init','--agent','codex','--yes').status,0)
+  assert.equal(fs.existsSync(path.join(dir,'.mcp.json')),false)
+  assert.equal(fs.readFileSync(cfg,'utf8').split('[mcp_servers.testsight]').length,2)
+  configure(dir,'remove')
+  assert.equal(fs.readFileSync(cfg,'utf8'),old)
+  configure(dir)
+  fs.appendFileSync(cfg,'[mcp_servers.new]\r\ncommand = "new"\r\n')
+  configure(dir,'remove')
+  assert.equal(fs.readFileSync(cfg,'utf8'),old+'\r\n[mcp_servers.new]\r\ncommand = "new"\r\n')
+  configure(dir)
+  fs.appendFileSync(cfg,'startup_timeout_sec = 20\n')
+  configure(dir,'remove')
+  assert.match(fs.readFileSync(cfg,'utf8'),/startup_timeout_sec = 20/)
+})
+test('Codex conflicts stop setup before writes and Claude-only setup leaves Codex alone',t=>{
+  const dir = project(t)
+  const cfg = path.join(dir,'.codex/config.toml')
+  fs.mkdirSync(path.dirname(cfg))
+  const old = '[mcp_servers."testsight"]\ncommand = "custom"\n'
+  fs.writeFileSync(cfg,old)
+  assert.equal(command(dir,cli,'init','--yes').status,1)
+  assert.equal(fs.existsSync(path.join(dir,'.mcp.json')),false)
+  assert.equal(fs.existsSync(path.join(dir,'vitest.config.mjs')),false)
+  assert.equal(command(dir,cli,'init','--agent','claude','--yes').status,0)
+  assert.equal(fs.readFileSync(cfg,'utf8'),old)
+})
+test('unavailable storage preserves passing and failing exit codes without the panel', t=>{
+  const dir=project(t)
+  configure(dir)
+  fs.renameSync(path.join(dir,'.testsight'),path.join(dir,'saved'))
+  fs.writeFileSync(path.join(dir,'.testsight'),'unavailable')
+  for (const expected of [0,1]) {
+    fs.writeFileSync(path.join(dir,'case.test.js'),"import {it,expect} from 'vitest'; it('case',()=>expect(0).toBe("+expected+"))")
+    const base=command(dir,vitest,'run','--reporter=default')
+    const monitored=command(dir,vitest,'run')
+    assert.equal(base.status,expected)
+    assert.equal(monitored.status,base.status)
+    assert.match(monitored.stderr,/Recording unavailable/)
+  }
+})
+test('10,000 Vitest results persist; sensitive messages are masked and different error sites stay distinct',t=>{
+  const dir=project(t)
+  configure(dir)
+  fs.writeFileSync(path.join(dir,'large.test.js'),[
+    "import {test} from 'vitest'",
+    "test.each(Array.from({length:9998},(_,i)=>i))('check %i',()=>{})",
+    "test('first site',()=>{ throw Error('Bearer example-private-value') })",
+    "test('second site',()=>{ throw Error('Bearer example-private-value') })"
+  ].join('\n'))
+  const result=command(dir,vitest,'run','--reporter=dot','--reporter=testsight/reporter')
+  assert.equal(result.status,1)
+  const db=database(dir)
+  try {
+    const s=summary(db)
+    assert.deepEqual(s.counts,{passed:9998,failed:2,skipped:0})
+    const all=groups(db,s.run)
+    assert.equal(all.length,2)
+    for (const g of all) {
+      assert.equal(g.message,'[redacted]')
+      const [row]=failures(db,s.run,g.id)
+      assert.equal(detail(db,s.run,row.id).message,'[redacted]')
+    }
+  } finally { db.close() }
+})
+test('browser and stdio MCP follow a real Vitest run, with shared errors and protected details', {timeout:60000},async t=>{
+  const dir=project(t)
+  configure(dir)
+  fs.copyFileSync(path.join(root,'examples/pilot/sample.test.js'),path.join(dir,'sample.test.js'))
+  fs.appendFileSync(path.join(dir,'sample.test.js'),"\nimport fs from 'node:fs'; test('live checkpoint', async()=>{for(let i=0;i<150 && !fs.existsSync('release');i++) await new Promise(r=>setTimeout(r,100))},20000)")
+  const server=spawn(process.execPath,[cli,'open','--no-browser'],{cwd:dir,stdio:['ignore','pipe','inherit']})
+  try {
+    const [line]=await once(server.stdout,'data')
+    const link=line.toString().trim()
+    const origin=new URL(link).origin
+    assert.equal((await fetch(origin+'/summary')).status,401)
+    assert.equal((await fetch(origin+'/summary',{headers:{Origin:'https://example.org'}})).status,403)
+    const edge='C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
+    const browser=await chromium.launch(fs.existsSync(edge) ? {executablePath:edge} : {})
+    try {
+      const page=await browser.newPage()
+      await page.goto(link)
+      await page.getByText('Waiting for a test run').waitFor()
+      const runner=spawn(process.execPath,[vitest,'run'],{cwd:dir,stdio:'ignore',env:{...process.env,TESTSIGHT_ENABLE:'1'}})
+      const done=once(runner,'exit')
+      try {
+        await page.waitForFunction(()=>document.querySelector('#failed').textContent==='30' && document.querySelector('#state').textContent.includes('running'))
+        fs.writeFileSync(path.join(dir,'release'),'')
+        assert.equal((await done)[0],1)
+      } finally {runner.kill()}
+      await page.waitForFunction(()=>document.querySelector('#passed').textContent==='2' && document.querySelector('#state').textContent.includes('failed'))
+      assert.equal(await page.locator('#skipped').textContent(),'1')
+      await page.getByRole('button',{name:'30 × Fixture database unavailable'}).click()
+      await page.getByRole('button',{name:'checkout 1 · sample.test.js',exact:true}).click()
+      assert.match(await page.locator('pre').textContent(),/sample\.test\.js:4:9/)
+      const client=new Client({name:'pilot-check',version:'1'})
+      await client.connect(new StdioClientTransport({command:process.execPath,args:[cli,'mcp'],cwd:dir}))
+      try {
+        const list=await client.listTools()
+        assert.equal(list.tools.length,3)
+        assert.ok(list.tools.every(x=>x.annotations.readOnlyHint))
+        async function call(name,args) {
+          const r=await client.callTool({name,arguments:args})
+          assert.ok(!r.isError)
+          return JSON.parse(r.content[0].text).untrusted_test_output
+        }
+        const s=await call('get_test_summary',{})
+        assert.deepEqual(s.counts,{passed:2,failed:30,skipped:1})
+        assert.equal(s.groups.length,1)
+        const rows=await call('get_failed_tests',{run:s.run,group:s.groups[0].id})
+        assert.equal(rows.length,30)
+        const d=await call('get_failure_details',{run:s.run,id:rows[0].id})
+        assert.match(d.frames,/sample\.test\.js:4:9/)
+      } finally {await client.close()}
+    } finally {await browser.close()}
+  } finally { const stopped=once(server,'exit'); server.kill(); await stopped }
+})
+
