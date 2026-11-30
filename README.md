@@ -33,6 +33,8 @@ Run `npm test` in another terminal in `examples/pilot`. Expect one pass, one ski
 
 The reporter stores results in local SQLite. Error messages may contain sensitive information even after masking. An agent may send requested results to its model provider. See [security details](SECURITY.md).
 
+Panel links expire after 10 minutes and authenticated sessions after one hour. Restart the panel for a new link. SQLite history has a 64 MiB main database cap for new or below-quota databases. Its temporary journal is monitored separately. When storage fills, tests continue and the reporter stops recording the affected run.
+
 Use pnpm 11. For the acceptance suite, install Chromium with `pnpm exec playwright-core install chromium`, then run `pnpm test`. This builds the TypeScript source and tests the resulting JavaScript. To create a local installation archive, run `npm pack` after installing dependencies.
 
 [Apache License 2.0](LICENSE).

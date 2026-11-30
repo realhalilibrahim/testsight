@@ -29,9 +29,22 @@ export function database(root: string, write = false) {
   const db = new DatabaseSync(file, { readOnly: !write })
   try {
     db.exec('PRAGMA busy_timeout=1000; PRAGMA foreign_keys=ON')
-    if (write) db.exec("PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, started INTEGER NOT NULL, status TEXT NOT NULL, note TEXT); CREATE TABLE IF NOT EXISTS cases (run TEXT REFERENCES runs(id) ON DELETE CASCADE, id TEXT, name TEXT, file TEXT, status TEXT, ms REAL, message TEXT, frames TEXT, symptom TEXT, PRIMARY KEY(run,id)); CREATE INDEX IF NOT EXISTS grouped ON cases(run,status,symptom); DELETE FROM runs WHERE started < (unixepoch()-2592000)*1000")
+    if (write) {
+      const pageSize = Number(db.prepare('PRAGMA page_size').get()?.page_size)
+      const pages = Math.floor(64 * 1024 * 1024 / pageSize)
+      db.exec(`PRAGMA journal_mode=WAL; PRAGMA max_page_count=${pages}; PRAGMA journal_size_limit=4194304`)
+      db.exec("CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, started INTEGER NOT NULL, status TEXT NOT NULL, note TEXT); CREATE TABLE IF NOT EXISTS cases (run TEXT REFERENCES runs(id) ON DELETE CASCADE, id TEXT, name TEXT, file TEXT, status TEXT, ms REAL, message TEXT, frames TEXT, symptom TEXT, PRIMARY KEY(run,id)); CREATE INDEX IF NOT EXISTS grouped ON cases(run,status,symptom); DELETE FROM runs WHERE started < (unixepoch()-2592000)*1000")
+    }
     return db
   } catch (error) { db.close(); throw error }
+}
+
+// A reader can pin the WAL. Stop new result batches if SQLite cannot reclaim it.
+export function checkJournalBudget(root: string, db: DatabaseSync, maxBytes = 8 * 1024 * 1024) {
+  const wal = path.join(dataDir(root), 'results.sqlite-wal')
+  if ((lstatSync(wal, {throwIfNoEntry:false})?.size ?? 0) < maxBytes) return
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  if ((lstatSync(wal, {throwIfNoEntry:false})?.size ?? 0) >= maxBytes) throw new Error('Test history write-ahead log limit reached')
 }
 
 export function summary(db: DatabaseSync | null, run?: string) {

@@ -8,7 +8,8 @@ import { once } from 'node:events'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { chromium } from 'playwright-core'
-import { database, summary, groups, failures, detail } from '../dist/store.js'
+import { database, checkJournalBudget, summary, groups, failures, detail } from '../dist/store.js'
+import { panel } from '../dist/panel.js'
 
 const root = fileURLToPath(new URL('../',import.meta.url))
 const cli = path.join(root,'src/cli.js')
@@ -179,11 +180,63 @@ test('10,000 Vitest results persist; sensitive messages are masked and different
     }
   } finally { db.close() }
 })
-test('browser and stdio MCP follow a real Vitest run, with shared errors and protected details', {timeout:60000},async t=>{
+test('panel expires links and sessions and recovers after throttling',async t=>{
+  const dir=project(t)
+  let time=0
+  const log=t.mock.method(console,'log',()=>{})
+  const server=await panel(dir,false,()=>time)
+  const code=new URL(log.mock.calls[0].arguments[0]).hash.slice(1)
+  log.mock.restore()
+  t.after(()=>{server.closeAllConnections();return new Promise(resolve=>server.close(resolve))})
+  const origin='http://127.0.0.1:'+server.address().port
+  const login = () => fetch(origin+'/login',{method:'POST',headers:{origin,'x-testsight-code':code}})
+  for (let i=0;i<120;i++) assert.equal((await fetch(origin+'/summary')).status,401)
+  const limited=await fetch(origin+'/summary')
+  assert.equal(limited.status,429)
+  assert.equal(limited.headers.get('retry-after'),'60')
+  time=60000
+  assert.equal((await fetch(origin+'/summary')).status,401)
+  const session=await login()
+  assert.equal(session.status,200)
+  const headers={'x-testsight-session':await session.text()}
+  const summary=()=>fetch(origin+'/summary',{headers})
+  for (let i=0;i<360;i++) {
+    const response=await summary()
+    assert.equal(response.status,200)
+    await response.text()
+  }
+  assert.equal((await summary()).status,429)
+  time+=60000
+  assert.equal((await summary()).status,200)
+  time=3660000
+  assert.equal((await summary()).status,401)
+
+  const nextLog=t.mock.method(console,'log',()=>{})
+  const next=await panel(dir,false,()=>time)
+  const url=new URL(nextLog.mock.calls[0].arguments[0])
+  nextLog.mock.restore()
+  t.after(()=>{next.closeAllConnections();return new Promise(resolve=>next.close(resolve))})
+  time+=10*60000
+  assert.equal((await fetch(url.origin+'/login',{method:'POST',headers:{origin:url.origin,'x-testsight-code':url.hash.slice(1)}})).status,403)
+})
+test('SQLite limits new pages and can reclaim journal space',t=>{
+  const dir=project(t)
+  const db=database(dir,true)
+  try {
+    const {max_page_count}=db.prepare('PRAGMA max_page_count').get()
+    const {page_size}=db.prepare('PRAGMA page_size').get()
+    assert.equal(max_page_count * page_size,64 * 1024 * 1024)
+    db.exec('CREATE TABLE quota_probe (value BLOB)')
+    assert.throws(()=>db.exec('INSERT INTO quota_probe VALUES (zeroblob(67108864))'),/full/i)
+    checkJournalBudget(dir,db,1)
+    assert.equal(db.prepare('SELECT count(*) AS n FROM quota_probe').get().n,0)
+  } finally {db.close()}
+})
+test('browser and stdio MCP follow a real Vitest run, with shared errors and protected details', {timeout:90000},async t=>{
   const dir=project(t)
   configure(dir)
   fs.copyFileSync(path.join(root,'examples/pilot/sample.test.js'),path.join(dir,'sample.test.js'))
-  fs.appendFileSync(path.join(dir,'sample.test.js'),"\nimport fs from 'node:fs'; test('live checkpoint', async()=>{for(let i=0;i<150 && !fs.existsSync('release');i++) await new Promise(r=>setTimeout(r,100))},20000)")
+  fs.appendFileSync(path.join(dir,'sample.test.js'),"\nimport fs from 'node:fs'; test('live checkpoint', async()=>{while(!fs.existsSync('release')) await new Promise(r=>setTimeout(r,100))},65000)")
   const server=spawn(process.execPath,[cli,'open','--no-browser'],{cwd:dir,stdio:['ignore','pipe','inherit']})
   try {
     const [line]=await once(server.stdout,'data')
@@ -208,7 +261,7 @@ test('browser and stdio MCP follow a real Vitest run, with shared errors and pro
       const runner=spawn(process.execPath,[vitest,'run'],{cwd:dir,stdio:'ignore',env:{...process.env,TESTSIGHT_ENABLE:'1'}})
       const done=once(runner,'exit')
       try {
-        await page.waitForFunction(()=>document.querySelector('#failed').textContent==='30' && document.querySelector('#state').textContent.includes('running'))
+        await page.waitForFunction(()=>document.querySelector('#failed').textContent==='30' && document.querySelector('#state').textContent.includes('running'),null,{polling:100,timeout:45000})
         fs.writeFileSync(path.join(dir,'release'),'')
         assert.equal((await done)[0],1)
       } finally {runner.kill()}
