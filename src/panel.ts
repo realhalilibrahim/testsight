@@ -3,7 +3,7 @@ import http from 'node:http'
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
-import { database, summary, groups, failures, detail } from './store.js'
+import { database, summary, groups, failures, detail, testResults } from './store.js'
 
 const hour = 60 * 60 * 1000
 const minute = 60 * 1000
@@ -69,6 +69,11 @@ export async function panel(root: string, launch: boolean, now = Date.now) {
         const s = summary(db)
         result = {...s, groups: s.run ? groups(db,s.run,offset) : []}
       } else if (url.pathname === '/failures') result = failures(db,p.get('run'),p.get('group'),offset)
+      else if (url.pathname === '/tests') {
+        const status = p.get('status')
+        if (status !== null && !['passed','failed','skipped'].includes(status)) return send(400,'Invalid status')
+        result = testResults(db,p.get('run'),status,p.get('group'),offset)
+      }
       else if (url.pathname === '/detail') result = detail(db,p.get('run'),p.get('id'))
       else return send(404,'Not found')
       send(200,JSON.stringify(result),'application/json')

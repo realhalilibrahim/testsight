@@ -34,6 +34,7 @@ export function database(root: string, write = false) {
       const pages = Math.floor(64 * 1024 * 1024 / pageSize)
       db.exec(`PRAGMA journal_mode=WAL; PRAGMA max_page_count=${pages}; PRAGMA journal_size_limit=4194304`)
       db.exec("CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, started INTEGER NOT NULL, status TEXT NOT NULL, note TEXT); CREATE TABLE IF NOT EXISTS cases (run TEXT REFERENCES runs(id) ON DELETE CASCADE, id TEXT, name TEXT, file TEXT, status TEXT, ms REAL, message TEXT, frames TEXT, symptom TEXT, PRIMARY KEY(run,id)); CREATE INDEX IF NOT EXISTS grouped ON cases(run,status,symptom); DELETE FROM runs WHERE started < (unixepoch()-2592000)*1000")
+      db.exec('CREATE TABLE IF NOT EXISTS comparisons (run TEXT, id TEXT, expected TEXT NOT NULL, actual TEXT NOT NULL, PRIMARY KEY(run,id), FOREIGN KEY(run,id) REFERENCES cases(run,id) ON DELETE CASCADE)')
     }
     return db
   } catch (error) { db.close(); throw error }
@@ -62,7 +63,20 @@ export function groups(db: DatabaseSync | null, run: string, offset = 0) {
 export function failures(db: DatabaseSync | null, run: string | null, group: string | null, offset = 0) {
   return db ? db.prepare("SELECT id,name,file FROM cases WHERE run=? AND symptom=? ORDER BY file,name,id LIMIT 30 OFFSET ?").all(run,group,offset) : []
 }
+export function testResults(db: DatabaseSync | null, run: string | null, status: string | null, group: string | null, offset: number) {
+  if (!db) return { rows: [], more: false }
+  const rows = db.prepare(`
+    SELECT id, name, file, status, ms FROM cases
+    WHERE run = ? AND (? IS NULL OR status = ?) AND (? IS NULL OR symptom = ?)
+    ORDER BY CASE status WHEN 'failed' THEN 0 WHEN 'passed' THEN 1 ELSE 2 END, file, name, id
+    LIMIT 31 OFFSET ?
+  `).all(run, status, status, group, group, offset)
+  return { rows: rows.slice(0, 30), more: rows.length > 30 }
+}
 export function detail(db: DatabaseSync | null,run: string | null,id: string | null) {
-  return db?.prepare("SELECT name,file,ms,message,frames FROM cases WHERE run=? AND id=? AND status='failed'").get(run,id) ?? null
+  const failure = db?.prepare("SELECT name,file,ms,message,frames FROM cases WHERE run=? AND id=? AND status='failed'").get(run,id)
+  if (!db || !failure) return null
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='comparisons'").get()) return failure
+  return { ...failure, ...db.prepare('SELECT expected,actual FROM comparisons WHERE run=? AND id=?').get(run,id) }
 }
 
