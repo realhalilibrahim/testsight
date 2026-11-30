@@ -1,55 +1,38 @@
 # testsight
 
-Live, local test results for developers and coding agents. The Vitest 4 pilot includes a browser panel and a read-only MCP server for Codex and Claude Code.
+See Vitest 4 results in a local browser panel and ask Codex or Claude Code about failures. Use Node.js 24 LTS.
 
-## Try the example
+## Install in a Vitest project
 
-Use Node 24 LTS and pnpm 11. From the repository root:
-
-```sh
-pnpm install --frozen-lockfile
-cd examples/pilot
-pnpm exec testsight open
-```
-
-In another terminal, run `npm test` from the same example directory. The example deliberately exits with code 1. The panel shows 30 failures with the message “Fixture database unavailable”, one pass and one skip. Click the group, then a test, to see its project stack frames. Stop the panel with Ctrl+C. The reporter continues to record when the panel is closed.
-
-Open Claude Code in that directory, approve the project MCP server when prompted, and ask “What failed in the last run? Show me the shared error and one affected test.”
-
-For Codex, open a **new local chat in this repository** after running the example. The root project configuration points to the example's test history. Ask “Use testsight to summarize the last run and show one affected test.” The same configuration works with the Codex CLI from the repository root. A fresh checkout has no test history until you run the example.
-
-## Install in another Vitest 4 project
-
-Run `npm pack` in the testsight repository. In the target project, install the resulting archive and preview configuration changes:
+Download the npm archive from [GitHub Releases](https://github.com/realhalilibrahim/testsight/releases). From the Vitest project root, install that file (replace the path with your download):
 
 ```sh
-npm install --save-dev /path/to/testsight-0.1.0-alpha.2.tgz
+npm install --save-dev /path/to/testsight-VERSION.tgz
 npx testsight init
 npx testsight open
 ```
 
-Run your existing test command in a second terminal. Use `open --no-browser` to print a single-use local link. To open a fresh browser session, restart the panel.
+1. Review the changes printed by init. For one agent, use `init --agent codex` or `init --agent claude`. If init reports a custom config, add `testsight/reporter` to your existing Vitest reporters. Keep `default` if you use the default reporter.
+2. Run your normal test command in a second terminal. If it passes reporters on the command line, include `--reporter=testsight/reporter` there. The panel shows run counts and groups similar errors. Select a group, then a test, to see the error location.
+3. Start a new local Codex or Claude Code session in the project. Review the project trust or MCP prompt, then ask “Use testsight to summarize the last run and show one failed test.” Empty history means you need to record a run. In CI, recording requires `TESTSIGHT_ENABLE=1`.
 
-By default, init configures both agents. Use `npx testsight init --agent codex` to configure only Codex or `--agent claude` for Claude Code. When upgrading from alpha.1, install the new archive and rerun init. Existing SQLite history remains available. Codex reads the project's `.codex/config.toml`, Claude Code reads `.mcp.json`. Open the configured project root in a trusted local Codex session. From that directory, `codex mcp get testsight` shows the registered server. If it is present but the summary is empty, run the project's usual Vitest command once.
+Stop the panel with Ctrl+C. To uninstall, run `npx testsight remove`, remove any manually added reporter, then run `npm uninstall testsight`. To erase history, close active runs and remove the project's `.testsight/` directory.
 
-Init detects Vitest, previews changes, and asks before applying them. It can create a config or update a simple static config. For custom configurations it prints the reporter entry to add to your existing list. Keep the default or any existing reporters. If your CLI explicitly passes `--reporter`, include testsight there as well. Run the panel and MCP server from the Vitest project root. CI recording is opt-in with `TESTSIGHT_ENABLE=1`.
+## Try the source example
 
-Use `npx testsight remove` to undo managed configuration. Remove a manually added reporter yourself. Local history remains in the project's ignored `.testsight/` folder. Delete that folder to erase the history after closing readers and stopping test runs.
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+cd examples/pilot
+pnpm exec testsight open
+```
 
-## Data and access
+Run `npm test` in another terminal in `examples/pilot`. Expect one pass, one skip and 30 intentional failures in one group. Open Codex at the repository root or Claude Code in the example directory.
 
-The reporter writes to SQLite locally. Each run has an independent ID. A new run expires records older than 30 days. The browser polls an authenticated HTTP server bound to 127.0.0.1. The MCP server reads the same database over stdio and exposes three tools:
+## Privacy and development
 
-| Tool | Result |
-| --- | --- |
-| get_test_summary | Latest or specified run, counts, and a page of failure groups |
-| get_failed_tests | A page of test names and paths for a group |
-| get_failure_details | Selected test, short masked message and project stack frames |
+The reporter stores results in local SQLite. Error messages may contain sensitive information even after masking. An agent may send requested results to its model provider. See [security details](SECURITY.md).
 
-Grouping compares error type, normalized first message line, and first project frame when available. A group suggests a shared symptom. Patterns mask common credentials before storage. Test names and error messages can still contain sensitive data. Testsight does not collect raw stdout, prompts or source files. An agent may send the MCP results it requests to its model provider.
+Use pnpm 11. For the acceptance suite, install Chromium with `pnpm exec playwright-core install chromium`, then run `pnpm test`. This builds the TypeScript source and tests the resulting JavaScript. To create a local installation archive, run `npm pack` after installing dependencies.
 
-## Acceptance checks
-
-Run `pnpm test` from the repository root. The browser test uses an installed Windows Edge or Playwright Chromium. Install Chromium once with `pnpm exec playwright-core install chromium` if needed. The checks exercise real Vitest runs, configuration removal, failure to write the database, live browser updates and all three MCP tools.
-
-Apache-2.0 licensed. A VS Code extension and support for additional test frameworks are planned.
+[Apache License 2.0](LICENSE).

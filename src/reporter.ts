@@ -1,30 +1,40 @@
+import type { Vitest, TestCase, TestModule } from 'vitest/node'
+import type { DatabaseSync, StatementSync, SQLInputValue } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { database } from './store.js'
 
-function clean(value, limit) {
+function clean(value: unknown, limit: number) {
   return String(value ?? '').slice(0, 65536)
     .replace(/\x1b\[[0-9;]*[a-z]/gi, '')
     .replace(/\b(?:bearer|basic)\s+\S+/gi, '[redacted]')
     .replace(/([a-z][\w+.-]*:\/\/)[^\s/]+@/gi, '$1[redacted]@')
+    .replace(/((?:password|passwd|token|api[_-]?key|secret|authorization)["']?\s*[:=]\s*)(["'])(?:\\.|(?!\2).)*?(?:\2|$)/gi, '$1[redacted]')
     .replace(/((?:password|passwd|token|api[_-]?key|secret|authorization)["']?\s*[:=]\s*)["']?[^\s,;]+/gi, '$1[redacted]')
     .replace(/\b(?:gh[pousr]_|github_pat_|npm_|sk-|AKIA|AIza)[\w-]+/g, '[redacted]')
     .replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, limit)
 }
-function relative(root, file) {
+function relative(root: string, file: string) {
   const name = path.relative(root, file)
   return !name || name.startsWith('..' + path.sep) || name === '..' || path.isAbsolute(name) ? '' : clean(name.split(path.sep).join('/'), 512)
 }
-function digest(value) { return createHash('sha256').update(value).digest('hex') }
+function digest(value: string) { return createHash('sha256').update(value).digest('hex') }
 
 export default class Reporter {
-  onInit(ctx) { this.root = ctx.config.root }
-  guard(fn) {
+  private root = process.cwd()
+  private db: DatabaseSync | null = null
+  private insert!: StatementSync
+  private pending: SQLInputValue[][] = []
+  private run = ''
+  private timer?: NodeJS.Timeout
+  private warned = false
+  onInit(ctx: Vitest) { this.root = ctx.config.root }
+  guard(fn: () => void) {
     try { fn() } catch {
       if (!this.warned) console.error('[testsight] Recording unavailable. Test execution continues.')
       this.warned = true
       clearTimeout(this.timer)
-      this.timer = null
+      this.timer = undefined
       this.pending = []
       try { this.db?.close() } catch {}
       this.db = null
@@ -36,16 +46,16 @@ export default class Reporter {
       this.db = database(this.root, true)
       this.pending = []
       this.run = randomUUID()
-      this.db.prepare("INSERT INTO runs VALUES (?,?,'running',NULL)").run(this.run, Date.now())
-      this.insert = this.db.prepare('INSERT OR REPLACE INTO cases VALUES (?,?,?,?,?,?,?,?,?)')
+      this.db!.prepare("INSERT INTO runs VALUES (?,?,'running',NULL)").run(this.run, Date.now())
+      this.insert = this.db!.prepare('INSERT OR REPLACE INTO cases VALUES (?,?,?,?,?,?,?,?,?)')
     })
   }
-  onTestCaseResult(test) {
+  onTestCaseResult(test: TestCase) {
     if (!this.db) return
     this.guard(() => {
       const result = test.result()
-      const status = { passed:'passed', failed:'failed', skipped:'skipped' }[result?.state]
-      if (!status) { this.db.prepare('UPDATE runs SET note=? WHERE id=?').run('Unrecognized test state', this.run); return }
+      const status = result?.state
+      if (status !== 'passed' && status !== 'failed' && status !== 'skipped') { this.db!.prepare('UPDATE runs SET note=? WHERE id=?').run('Unrecognized test state', this.run); return }
       const err = result.errors?.[0]
       const file = relative(this.root,test.module.moduleId)
       const frames = (err?.stacks ?? []).slice(0, 100).map(f => {
@@ -61,23 +71,23 @@ export default class Reporter {
   }
   flush() {
     clearTimeout(this.timer)
-    this.timer = null
+    this.timer = undefined
     if (!this.pending.length) return
-    this.db.exec('BEGIN IMMEDIATE')
+    this.db!.exec('BEGIN IMMEDIATE')
     try {
       for (const row of this.pending) this.insert.run(...row)
-      this.db.exec('COMMIT')
+      this.db!.exec('COMMIT')
       this.pending = []
-    } catch (error) { this.db.exec('ROLLBACK'); throw error }
+    } catch (error) { this.db!.exec('ROLLBACK'); throw error }
   }
-  onTestRunEnd(modules, errors, reason) {
+  onTestRunEnd(modules: ReadonlyArray<TestModule>, errors: ReadonlyArray<{message?: string}>, reason: string) {
     if (!this.db) return
     this.guard(() => {
       this.flush()
       const err = errors[0] ?? modules.flatMap(m => [...m.errors()])[0]
       const note = err ? clean(String(err.message).split(/\r?\n/)[0],600) : null
-      this.db.prepare('UPDATE runs SET status=?,note=coalesce(?,note) WHERE id=?').run(reason,note,this.run)
-      this.db.close()
+      this.db!.prepare('UPDATE runs SET status=?,note=coalesce(?,note) WHERE id=?').run(reason,note,this.run)
+      this.db!.close()
       this.db = null
     })
   }

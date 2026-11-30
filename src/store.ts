@@ -2,25 +2,27 @@ import { DatabaseSync } from 'node:sqlite'
 import { lstatSync, mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
-export function regular(file) {
+export function regular(file: string) {
   const stat = lstatSync(file, { throwIfNoEntry: false })
   if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('Unsafe file: ' + path.basename(file))
   return Boolean(stat)
 }
 
-export function dataDir(root, create = false) {
+export function dataDir(root: string, create = false) {
   const dir = path.join(root, '.testsight')
   if (create) mkdirSync(dir, { recursive: true, mode: 0o700 })
   const stat = lstatSync(dir, { throwIfNoEntry: false })
   if (stat && !stat.isDirectory()) throw new Error('Unsafe .testsight directory')
   if (create) {
     try { writeFileSync(path.join(dir,'.gitignore'),'*\n',{flag:'wx',mode:0o600}) }
-    catch (err) { if (err.code !== 'EEXIST') throw err }
+    catch (err) { if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err }
   }
   return dir
 }
 
-export function database(root, write = false) {
+export function database(root: string, write: true): DatabaseSync
+export function database(root: string, write?: false): DatabaseSync | null
+export function database(root: string, write = false) {
   const file = path.join(dataDir(root, write), 'results.sqlite')
   for (const suffix of ['-wal', '-shm', '-journal']) regular(file + suffix)
   if (!regular(file) && !write) return null
@@ -32,22 +34,22 @@ export function database(root, write = false) {
   } catch (error) { db.close(); throw error }
 }
 
-export function summary(db, run) {
+export function summary(db: DatabaseSync | null, run?: string) {
   const row = db && (run ? db.prepare('SELECT * FROM runs WHERE id=?').get(run)
     : db.prepare('SELECT * FROM runs ORDER BY started DESC,rowid DESC LIMIT 1').get())
   if (!row) return { run: null }
   const counts = { passed: 0, failed: 0, skipped: 0 }
-  for (const item of db.prepare('SELECT status,count(*) AS n FROM cases WHERE run=? GROUP BY status').all(row.id)) counts[item.status] = item.n
-  return { run: row.id, started: row.started, status: row.status, note: row.note, counts }
+  for (const item of db.prepare('SELECT status,count(*) AS n FROM cases WHERE run=? GROUP BY status').all(row.id)) { if (item.status === 'passed' || item.status === 'failed' || item.status === 'skipped') counts[item.status] = Number(item.n) }
+  return { run: String(row.id), started: row.started, status: row.status, note: row.note, counts }
 }
 
-export function groups(db, run, offset = 0) {
+export function groups(db: DatabaseSync | null, run: string, offset = 0) {
   return db ? db.prepare("SELECT symptom AS id, min(message) AS message, count(*) AS count FROM cases WHERE run=? AND status='failed' GROUP BY symptom ORDER BY count DESC,symptom LIMIT 20 OFFSET ?").all(run, offset) : []
 }
-export function failures(db, run, group, offset = 0) {
+export function failures(db: DatabaseSync | null, run: string | null, group: string | null, offset = 0) {
   return db ? db.prepare("SELECT id,name,file FROM cases WHERE run=? AND symptom=? ORDER BY file,name,id LIMIT 30 OFFSET ?").all(run,group,offset) : []
 }
-export function detail(db,run,id) {
+export function detail(db: DatabaseSync | null,run: string | null,id: string | null) {
   return db?.prepare("SELECT name,file,ms,message,frames FROM cases WHERE run=? AND id=? AND status='failed'").get(run,id) ?? null
 }
 
