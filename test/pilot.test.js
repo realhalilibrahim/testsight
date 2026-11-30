@@ -236,7 +236,7 @@ test('browser and stdio MCP follow a real Vitest run, with shared errors and pro
   const dir=project(t)
   configure(dir)
   fs.copyFileSync(path.join(root,'examples/pilot/sample.test.js'),path.join(dir,'sample.test.js'))
-  fs.appendFileSync(path.join(dir,'sample.test.js'),"\nimport fs from 'node:fs'; test('live checkpoint', async()=>{while(!fs.existsSync('release')) await new Promise(r=>setTimeout(r,100))},65000)")
+  fs.writeFileSync(path.join(dir,'checkpoint.test.js'),"import fs from 'node:fs'; import {test} from 'vitest'; test('live checkpoint', async()=>{while(!fs.existsSync('release')) await new Promise(r=>setTimeout(r,100))},65000)")
   const server=spawn(process.execPath,[cli,'open','--no-browser'],{cwd:dir,stdio:['ignore','pipe','inherit']})
   try {
     const [line]=await once(server.stdout,'data')
@@ -258,7 +258,7 @@ test('browser and stdio MCP follow a real Vitest run, with shared errors and pro
       assert.equal(invalidPage,400)
       await page.reload()
       await page.getByText('Waiting for a test run').waitFor()
-      const runner=spawn(process.execPath,[vitest,'run'],{cwd:dir,stdio:'ignore',env:{...process.env,TESTSIGHT_ENABLE:'1'}})
+      const runner=spawn(process.execPath,[vitest,'run','--maxWorkers=2'],{cwd:dir,stdio:'ignore',env:{...process.env,TESTSIGHT_ENABLE:'1'}})
       const done=once(runner,'exit')
       try {
         await page.waitForFunction(()=>document.querySelector('#failed').textContent==='30' && document.querySelector('#state').textContent.includes('running'),null,{polling:100,timeout:45000})
