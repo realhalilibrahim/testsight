@@ -8,7 +8,10 @@ function button(node:HTMLElement,label:string,action:()=>unknown) {
 }
 async function get<T>(route:string,params:Record<string,string|number>={}):Promise<T> {
   const r = await fetch(route+'?'+new URLSearchParams(Object.entries(params).map(([k,v])=>[k,String(v)])),{headers:{'x-testsight-session':sessionStorage.getItem('testsight') ?? ''}})
-  if (!r.ok) throw Error(await r.text())
+  if (!r.ok) throw Object.assign(Error(await r.text()), {
+    status: r.status,
+    retryMs: Number(r.headers.get('Retry-After') ?? 1) * 1000,
+  })
   return r.json()
 }
 let run: string | null = null, offset = 0, last = '', selection = 0
@@ -63,8 +66,18 @@ async function start() {
     sessionStorage.setItem('testsight',await login.text())
   }
   async function tick() {
-    try { await refresh() } catch (err) { el('state').textContent = String(err) }
-    setTimeout(tick,350)
+    let delay = 350
+    try { await refresh() } catch (err) {
+      el('state').textContent = String(err)
+      if (err instanceof Error && 'status' in err) {
+        if (err.status === 401) {
+          sessionStorage.removeItem('testsight')
+          return
+        }
+        if (err.status === 429 && 'retryMs' in err) delay = Math.max(1000,Number(err.retryMs))
+      }
+    }
+    setTimeout(tick,delay)
   }
   await tick()
 }

@@ -2,7 +2,7 @@ import type { Vitest, TestCase, TestModule } from 'vitest/node'
 import type { DatabaseSync, StatementSync, SQLInputValue } from 'node:sqlite'
 import { createHash, randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { database } from './store.js'
+import { checkJournalBudget, database } from './store.js'
 
 function clean(value: unknown, limit: number) {
   return String(value ?? '').slice(0, 65536)
@@ -30,21 +30,30 @@ export default class Reporter {
   private warned = false
   onInit(ctx: Vitest) { this.root = ctx.config.root }
   guard(fn: () => void) {
-    try { fn() } catch {
-      if (!this.warned) console.error('[testsight] Recording unavailable. Test execution continues.')
+    try { fn() } catch (error) {
+      const quota = error instanceof Error && ('errcode' in error && Number(error.errcode) % 256 === 13 || error.message === 'Test history write-ahead log limit reached')
+      if (!this.warned) console.error(quota
+        ? '[testsight] Storage limit reached. Recording stopped; test execution continues.'
+        : '[testsight] Recording unavailable. Test execution continues.')
       this.warned = true
       clearTimeout(this.timer)
       this.timer = undefined
       this.pending = []
+      try {
+        if (this.run) this.db?.prepare("UPDATE runs SET status='partial' WHERE id=?").run(this.run)
+      } catch {}
       try { this.db?.close() } catch {}
       this.db = null
     }
   }
   onTestRunStart() {
     if (process.env.CI && process.env.TESTSIGHT_ENABLE !== '1') return
+    this.run = ''
+    this.warned = false
     this.guard(() => {
       this.db = database(this.root, true)
       this.pending = []
+      checkJournalBudget(this.root, this.db)
       this.run = randomUUID()
       this.db!.prepare("INSERT INTO runs VALUES (?,?,'running',NULL)").run(this.run, Date.now())
       this.insert = this.db!.prepare('INSERT OR REPLACE INTO cases VALUES (?,?,?,?,?,?,?,?,?)')
@@ -73,12 +82,17 @@ export default class Reporter {
     clearTimeout(this.timer)
     this.timer = undefined
     if (!this.pending.length) return
-    this.db!.exec('BEGIN IMMEDIATE')
+    const db = this.db!
+    checkJournalBudget(this.root, db)
+    db.exec('BEGIN IMMEDIATE')
     try {
       for (const row of this.pending) this.insert.run(...row)
       this.db!.exec('COMMIT')
       this.pending = []
-    } catch (error) { this.db!.exec('ROLLBACK'); throw error }
+    } catch (error) {
+      try { db.exec('ROLLBACK') } catch {}
+      throw error
+    }
   }
   onTestRunEnd(modules: ReadonlyArray<TestModule>, errors: ReadonlyArray<{message?: string}>, reason: string) {
     if (!this.db) return

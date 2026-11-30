@@ -5,9 +5,31 @@ import { readFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { database, summary, groups, failures, detail } from './store.js'
 
-export async function panel(root: string, launch: boolean) {
+const hour = 60 * 60 * 1000
+const minute = 60 * 1000
+
+function requestBudget(limit: number, now: () => number) {
+  let reset = now() + minute
+  let remaining = limit
+  return () => {
+    const time = now()
+    if (time >= reset) {
+      reset = time + minute
+      remaining = limit
+    }
+    if (remaining === 0) return Math.ceil((reset - time) / 1000)
+    remaining--
+    return 0
+  }
+}
+
+export async function panel(root: string, launch: boolean, now = Date.now) {
   let code: string | null = randomBytes(32).toString('hex')
+  const linkExpires = now() + 10 * minute
   const session = randomBytes(32).toString('hex')
+  let sessionExpires = 0
+  const publicBudget = requestBudget(120, now)
+  const sessionBudget = requestBudget(360, now)
   const assets = new Map([['/', ['panel.html','text/html']],['/app.js',['app.js','text/javascript']],['/style.css',['style.css','text/css']]])
   const server = http.createServer((req,res) => {
     let db
@@ -20,17 +42,24 @@ export async function panel(root: string, launch: boolean) {
       const host = '127.0.0.1:' + (server.address() as AddressInfo).port
       const origin = 'http://' + host
       if (req.headers.host !== host || (req.headers.origin && req.headers.origin !== origin)) return send(403,'Forbidden')
+      const hasSession = req.headers['x-testsight-session'] === session && now() < sessionExpires
+      const retryAfter = (hasSession ? sessionBudget : publicBudget)()
+      if (retryAfter) {
+        res.setHeader('Retry-After', String(retryAfter))
+        return send(429,'Too many requests. Try again shortly.')
+      }
       if (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) !== 0) return send(413,'Request body not supported')
       const url = new URL(req.url ?? '/',origin)
       if (url.pathname === '/login' && req.method === 'POST') {
-        if (!code || req.headers.origin !== origin || req.headers['x-testsight-code'] !== code) return send(403,'Invalid or expired link')
+        if (!code || now() >= linkExpires || req.headers.origin !== origin || req.headers['x-testsight-code'] !== code) return send(403,'Invalid or expired link')
         code = null
+        sessionExpires = now() + hour
         return send(200,session)
       }
       if (req.method !== 'GET') return send(405,'Method not allowed')
       const asset = assets.get(url.pathname)
       if (asset) return send(200,readFileSync(new URL('./'+asset[0],import.meta.url)),asset[1])
-      if (req.headers['x-testsight-session'] !== session) return send(401,'Open the link printed by testsight.')
+      if (!hasSession) return send(401,'Session missing or expired. Restart testsight open for a new link.')
       const p = url.searchParams
       const offset = Number(p.get('offset') || 0)
       if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1000000) return send(400,'Invalid offset')
