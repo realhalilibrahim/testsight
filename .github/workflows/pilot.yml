@@ -16,5 +16,13 @@ jobs:
       - run: npm install --global pnpm@11.10.0
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright-core install --with-deps chromium
+        if: runner.os != 'Windows'
+      - name: Ensure a browser is available on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe')) {
+            pnpm exec playwright-core install chromium
+          }
       - run: pnpm test
 
