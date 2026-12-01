@@ -13,10 +13,10 @@ The bundled example intentionally fails 30 checkout tests at the same assertion.
 From a Vitest 4 project using Node.js 24 LTS, install the GitHub release in one command:
 
 ```sh
-npm install -D https://github.com/realhalilibrahim/testsight/releases/download/v0.1.0-alpha.6/testsight-0.1.0-alpha.6.tgz
+npm install -D https://github.com/realhalilibrahim/testsight/releases/download/v0.1.0-alpha.7/testsight-0.1.0-alpha.7.tgz
 ```
 
-The demo shows the monochrome panel on `main`, which opens in dark mode by default. The linked alpha.6 package uses colored status labels and initially follows the system theme.
+The monochrome panel opens in dark mode by default. Use the Theme menu to switch to Light or System.
 
 Set up the reporter and open the panel:
 
