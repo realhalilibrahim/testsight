@@ -1,13 +1,26 @@
 # testsight
 
-See Vitest 4 results in a local browser panel and ask Codex or Claude Code about failures. Use Node.js 24 LTS.
+Group Vitest failures locally. Ask Codex or Claude Code about the same run without pasting terminal logs.
+
+## Demo
+
+![A Vitest run with 30 failures in one group, one selected failure, and a summary of the same run from Testsight MCP in Codex](https://raw.githubusercontent.com/realhalilibrahim/testsight/main/docs/test-review.gif)
+
+The bundled example intentionally fails 30 checkout tests at the same assertion. In Codex, ask “Use Testsight to summarize the last run and show one failure.” The recorded run had **30 failed in one group, 1 passed, 1 skipped**. For `checkout 1`, Testsight returned expected `200`, received `503`, at `sample.test.js:4:47`.
 
 ## Install in a Vitest project
 
-Download the npm archive from [GitHub Releases](https://github.com/realhalilibrahim/testsight/releases). From the Vitest project root, install that file (replace the path with your download):
+From a Vitest 4 project using Node.js 24 LTS, install the GitHub release in one command:
 
 ```sh
-npm install --save-dev /path/to/testsight-VERSION.tgz
+npm install -D https://github.com/realhalilibrahim/testsight/releases/download/v0.1.0-alpha.6/testsight-0.1.0-alpha.6.tgz
+```
+
+The demo shows the monochrome panel on `main`, which opens in dark mode by default. The linked alpha.6 package uses colored status labels and initially follows the system theme.
+
+Set up the reporter and open the panel:
+
+```sh
 npx testsight init
 npx testsight open
 ```

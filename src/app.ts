@@ -9,7 +9,7 @@ const el = (id: string) => document.getElementById(id)!
 const theme = document.querySelector<HTMLSelectElement>('#theme')!
 try {
   const saved = localStorage.getItem('testsight-theme')
-  if (saved === 'dark' || saved === 'light') theme.value = saved
+  if (saved === 'dark' || saved === 'light' || saved === 'system') theme.value = saved
 } catch { /* Browser storage can be disabled. */ }
 document.documentElement.dataset.theme = theme.value
 theme.addEventListener('change', () => {
