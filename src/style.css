@@ -51,17 +51,17 @@ h3 { font-size: 18px; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .filters button:hover, .quiet:hover, .pagination button:hover { background: var(--hover); }
 .filters button[aria-pressed="true"] { border-radius: 0; box-shadow: inset 0 -2px var(--accent); color: var(--ink); }
 .filters strong { color: var(--muted); font: 600 12px/1.5 ui-monospace, Consolas, monospace; }
-.workspace { display: grid; grid-template-columns: minmax(270px, 32%) minmax(0, 1fr); gap: 0; align-items: start; border-top: 1px solid var(--line); }
+.workspace { display: grid; grid-template-columns: minmax(270px, 39%) minmax(0, 1fr); gap: 0; align-items: start; border-top: 1px solid var(--line); }
 .column { display: grid; gap: 18px; min-width: 0; background: var(--rail); border-inline-end: 1px solid var(--line); }
 .card { min-width: 0; background: var(--surface); border: 0; }
 .column .card { background: transparent; }
 .section-heading { min-height: 47px; display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 9px 15px; border-bottom: 1px solid var(--line); }
 .quiet { padding: 3px 7px; color: var(--accent); font-size: 12px; }
-.group-list { display: grid; max-height: 188px; overflow-y: auto; }
+.group-list { display: grid; grid-template-columns: minmax(0, 1fr); max-height: 188px; overflow-y: auto; }
 .group-row,.test-row { width: 100%; text-align: left; background: transparent; border: 0; border-bottom: 1px solid var(--line); }
 .group-row:last-child,.test-row:last-child { border-bottom: 0; }
 .group-row { display: flex; align-items: center; gap: 9px; padding: 8px 15px; }
-.group-row .group-message { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-row .group-message { min-width: 0; flex: 1; white-space: normal; overflow-wrap: anywhere; }
 .group-count { white-space: nowrap; font-size: 12px; color: var(--failed); font-weight: 650; }
 .group-row:hover,.test-row:hover { background: var(--hover); }
 .group-row[aria-pressed="true"],.test-row[aria-pressed="true"] { background: var(--selection); box-shadow: inset 2px 0 var(--accent); }
