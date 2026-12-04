@@ -3,5 +3,5 @@
   "private": true,
   "type": "module",
   "scripts": { "test": "vitest run" },
-  "devDependencies": { "testsight": "workspace:*", "vitest": "^4.1.0" }
+  "devDependencies": { "testsight": "workspace:*", "vitest": "^5.1.2" }
 }
