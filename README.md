@@ -13,7 +13,7 @@ The bundled example intentionally fails 30 checkout tests at the same assertion.
 From a Vitest 4 project using Node.js 24 LTS, install the GitHub release in one command:
 
 ```sh
-npm install -D https://github.com/realhalilibrahim/testsight/releases/download/v0.1.0-alpha.7/testsight-0.1.0-alpha.7.tgz
+npm install -D https://github.com/realhalilibrahim/testsight/releases/download/v0.1.0-alpha.8/testsight-0.1.0-alpha.8.tgz
 ```
 
 The panel opens in dark mode by default. Passed tests are green and failed tests red, and each status also has its own shape (hollow circle, diamond, dash), so results stay readable without color. Use the Theme menu to switch to Light or System.
