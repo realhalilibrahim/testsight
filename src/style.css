@@ -1,17 +1,19 @@
 :root {
   color-scheme: dark;
   font: 14px/1.5 Inter, "Segoe UI", system-ui, sans-serif;
-  --rail: light-dark(#fafafa, #202020);
-  --hover: light-dark(#f5f5f5, #282828);
-  --ink: light-dark(#252525, #ededed);
-  --muted: light-dark(#626262, #adadad);
-  --line: light-dark(#dedede, #3b3b3b);
-  --surface: light-dark(#fff, #191919);
-  --accent: light-dark(#555555, #c8c8c8);
-  --selection: light-dark(#f1f1f1, #303030);
-  --failed: var(--ink);
-  --passed: var(--ink);
-  --skipped: light-dark(#616161, #adadad);
+  /* Quiet green and red on a green-tinted neutral. Dark mirrors light: same surface/rail/selection steps, same red and green hues.
+     Every text color is at least 4.5:1 on surface, rail, hover and selection. */
+  --surface: light-dark(#ffffff, #1b1d1c);
+  --rail: light-dark(#f6f7f6, #212423);
+  --hover: light-dark(#eef0ee, #282b2a);
+  --selection: light-dark(#e6e9e6, #2b2f2d);
+  --line: light-dark(#e0e4e1, #353a37);
+  --ink: light-dark(#171a18, #eceeed);
+  --muted: light-dark(#5d645f, #a6ada8);
+  --accent: light-dark(#2f3632, #d5dbd7);
+  --failed: light-dark(#c4283c, #f87171);
+  --passed: light-dark(#177244, #4cb882);
+  --skipped: var(--muted);
   color: var(--ink);
   background: var(--surface);
 }
@@ -39,8 +41,8 @@ h3 { font-size: 18px; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .run-status, .status { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 650; }
 .run-status { max-width: 55%; background: var(--surface); padding: 5px 10px; border: 0; }
 .run-status::before,.dot { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
-.run-status::before { color: light-dark(#777777, #adadad); }
-.run-status[data-status="running"]::before { color: light-dark(#555555, #cccccc); }
+.run-status::before { color: var(--muted); }
+.run-status[data-status="running"]::before { color: var(--accent); }
 .run-status[data-status="failed"]::before { color: var(--failed); }
 .run-status[data-status="passed"]::before { color: var(--passed); }
 .failed { color: var(--failed); } .passed { color: var(--passed); } .skipped { color: var(--skipped); }
